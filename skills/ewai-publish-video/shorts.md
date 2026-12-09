@@ -6,8 +6,8 @@ video 13", "post the v13 shorts", "upload this one-off short"). The long-form st
 
 Everything runs through `./upload … --shorts` in `/Users/sam/Claude/yt_uploader`. It uploads every
 Short in the folder **one after another, in file-name order, as private**, then adds each to the
-`shorts_playlist` from `config.json` (Road to 100). Audio is uploaded as-is: the shorts are
-normalized before they're edited in Gling, so there's no normalize step.
+`shorts_playlist` from `config.json` (Road to 100). Audio is uploaded as-is: the `-export` files are
+already normalized when they're made (by `ewai-edit-video` in Tella, or before editing in Gling), so there's no normalize step.
 
 ## Folder layout
 
@@ -15,7 +15,7 @@ normalized before they're edited in Gling, so there's no normalize step.
 video NN - <slug>/yt_shorts/
   youtube-shorts-package-vN.md     ← highest N wins: ## Short N → ### Title / ### Description / ### Tags
   v13 1 - Short_….mp4              ← top-level videos only; originals/ is ignored
-  v13 1 - Short_…-export.mp4       ← a Gling export wins over the raw file beside it
+  v13 1 - Short_…-export.mp4       ← a Tella (ewai-edit-video) or Gling export wins over the raw file beside it
   v13 2 - Short_….mp4
 ```
 
