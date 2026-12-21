@@ -69,6 +69,12 @@ don't ask for a confirmation. Stop and ask only for the blockers named in the st
    with the caption rules in `ewai-edit-video` before uploading, without asking. Keep any backup copy
    out of `fcp_export/` or give it a non-`.srt` extension, or it may be uploaded instead.
 
+   **Thumbnails.** `ewai-edit-video` normally makes them at export. If the preview finds no
+   thumbnail, run the `ewai-create-thumbnails` skill (Skill tool) for this video before uploading,
+   without asking, e.g. `args: "video NN, automatic run"`, then re-run the dry run. Never replace
+   thumbnails that are already in the package. If it fails, upload anyway and put the missing
+   thumbnail in the report. Long-form only: Shorts don't get one.
+
 3. **Upload without asking.** If nothing blocks it (an `ERROR`, a copy edit waiting on the user's
    OK, a duplicate), run it in the background: normalizing takes about 1.5 minutes per 10 minutes of
    video, plus upload time.
