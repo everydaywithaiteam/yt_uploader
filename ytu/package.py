@@ -74,10 +74,17 @@ def pick_master(candidates: List[str]) -> Optional[str]:
 def normalized_for(master: str, candidates: List[str]) -> Optional[str]:
     """Newest normalized output of this master that is not older than it."""
     base = os.path.splitext(os.path.basename(master))[0] + "-normalized_audio"
+    # yt_audio_norm moves the original into originals/ when it finishes, so the
+    # master may be gone from its old path, or now live one folder down.
+    master_dir = os.path.dirname(master)
+    out_dirs = {master_dir}
+    if os.path.basename(master_dir) == "originals":
+        out_dirs.add(os.path.dirname(master_dir))
+    master_mtime = os.path.getmtime(master) if os.path.exists(master) else 0
     outs = [p for p in candidates
-            if os.path.dirname(p) == os.path.dirname(master)
+            if os.path.dirname(p) in out_dirs
             and os.path.basename(p).startswith(base)
-            and os.path.getmtime(p) >= os.path.getmtime(master)]
+            and os.path.getmtime(p) >= master_mtime]
     return max(outs, key=os.path.getmtime) if outs else None
 
 
