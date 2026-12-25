@@ -3,7 +3,7 @@ import os
 import random
 import sys
 import time
-from typing import Optional
+from typing import Dict, List, Optional
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -42,7 +42,8 @@ def get_service(creds_dir: str, expected_channel_id: Optional[str]):
         f.write(creds.to_json())
     os.chmod(token, 0o600)
 
-    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    # Live API definition: the copy bundled with the library still caps thumbnails at 2 MB (now 50).
+    yt = build("youtube", "v3", credentials=creds, cache_discovery=False, static_discovery=False)
     resp = yt.channels().list(part="snippet", mine=True).execute()
     channels = resp.get("items", [])
     if not channels:
@@ -92,6 +93,15 @@ def upload_video(yt, path: str, body: dict, notify_subscribers: bool) -> str:
 
 def set_thumbnail(yt, video_id: str, path: str):
     yt.thumbnails().set(videoId=video_id, media_body=MediaFileUpload(path)).execute()
+
+
+def get_videos(yt, video_ids: List[str]) -> Dict[str, dict]:
+    """Status of each video by ID; IDs that no longer exist are missing from the result."""
+    found = {}
+    for i in range(0, len(video_ids), 50):
+        resp = yt.videos().list(part="status", id=",".join(video_ids[i:i + 50])).execute()
+        found.update({v["id"]: v for v in resp.get("items", [])})
+    return found
 
 
 def upload_captions(yt, video_id: str, path: str, language: str, name: str = ""):
