@@ -90,8 +90,14 @@ don't ask for a confirmation. Stop and ask only for the blockers named in the st
 
 4. **Report.** Give the youtu.be link, the Studio edit link, and the "Manual steps left" list
    exactly as the script printed it. That list covers the pinned comment text, end screen and
-   cards, the playlist if none was set, and a thumbnail Test & Compare. Also remind the user to
+   cards, the playlist if none was set, and the thumbnail A/B test. Also remind the user to
    review the auto-uploaded captions for product-name typos before publishing.
+
+   **A/B test.** The script handles it; don't open Studio or set it up in a browser yourself.
+   - Private or scheduled: give the `./upload <N> --ab-test` line from the list, to run once the
+     video is public.
+   - Public: the script has already opened Studio and the thumbnail folder. Ask the user to say
+     when the test has started, then run `./upload <N> --ab-test --ab-mark started`.
 
 ## Commit what changed
 
@@ -108,6 +114,7 @@ user asks. `state/` and `credentials/` are gitignored and never go in.
 | Upload without normalizing | `./upload <N> --skip-normalize` |
 | Test the Google login | `./upload --check-auth` |
 | Alternate title / thumbnail | `--title 2`, `--thumbnail 3` |
+| Set up the thumbnail A/B test (public videos) | `./upload <N> --ab-test`, or no number for all pending |
 | Skip uploading captions | `--no-captions` |
 | Use the metadata's planned chapter times | `--planned-chapters` |
 
@@ -116,6 +123,6 @@ user asks. `state/` and `credentials/` are gitignored and never go in.
 - Uploads from this Google Cloud project may be **locked to private** until YouTube approves
   the API audit (https://support.google.com/youtube/contact/yt_api_form). If Studio won't let
   the user make the video public, that's the cause.
-- The API can't pin comments, add end screens or cards, or start a thumbnail Test & Compare.
+- The API can't pin comments, add end screens or cards, or start a thumbnail A/B test.
 - Quota: 100 uploads a day (own bucket), plus 10,000 units a day for everything else
   (≈500 per long-form video). Resets at midnight Pacific.

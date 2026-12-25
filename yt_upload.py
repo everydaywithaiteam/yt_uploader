@@ -6,6 +6,8 @@ Usage:
   ./upload 12                   # "video 12 - ..." folder
   ./upload "/path/to/video dir" # explicit folder
   ./upload 12 --dry-run         # show what would be uploaded, touch nothing
+  ./upload 12 --ab-test         # set up the thumbnail A/B test once the video is public
+  ./upload --ab-test            # same, for every upload still waiting for its test
 
 Audio is normalized first (yt_audio_norm, path in config.json) unless a fresh
 -normalized_audio file already exists next to the export.
@@ -20,6 +22,7 @@ import sys
 import tempfile
 from typing import List, Optional
 
+from ytu import abtest
 from ytu import chapters as chap
 from ytu import metadata as md
 from ytu import package as pk
@@ -28,7 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
 STATE_PATH = os.path.join(HERE, "state", "uploads.json")
 CREDS_DIR = os.path.join(HERE, "credentials")
-THUMB_MAX_BYTES = 2 * 1024 * 1024
+THUMB_MAX_BYTES = 50 * 1024 * 1024  # YouTube's limit since September 2026
 
 
 def load_json(path, default):
@@ -228,13 +231,49 @@ def normalize_audio(pkg: pk.Package, config: dict):
     print(f"Normalized file: {os.path.basename(out)}")
 
 
-def prepare_thumbnail(path: str) -> str:
-    if os.path.getsize(path) <= THUMB_MAX_BYTES:
-        return path
+def compress_thumbnail(path: str) -> str:
     out = os.path.join(tempfile.mkdtemp(prefix="ytu_"), os.path.splitext(os.path.basename(path))[0] + ".jpg")
     subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", path, "--out", out],
                    check=True, capture_output=True)
     return out
+
+
+def set_thumbnail(yt_api, yt, video_id: str, path: str):
+    """Send the original file; fall back to a JPEG copy if it is too big or refused."""
+    if os.path.getsize(path) <= THUMB_MAX_BYTES:
+        try:
+            yt_api.set_thumbnail(yt, video_id, path)
+            return
+        except Exception as e:
+            print(f"Original thumbnail refused ({e}); trying a compressed copy.")
+    yt_api.set_thumbnail(yt, video_id, compress_thumbnail(path))
+
+
+def ab_test_command(args, config: dict):
+    """--ab-test: one video, or every upload whose test is still pending."""
+    state = load_json(STATE_PATH, {})
+    if args.folder:
+        folder = resolve_folder(args.folder, os.path.expanduser(config["videos_root"]), state)
+        if folder not in state:
+            sys.exit(f"{os.path.basename(folder)} hasn't been uploaded with this tool yet.")
+        folders = [folder]
+    else:
+        folders = [f for f, rec in state.items() if rec.get("ab_test", {}).get("status") == abtest.PENDING]
+    if args.ab_mark:
+        if not args.folder:
+            sys.exit("--ab-mark needs a video, e.g. ./upload 12 --ab-test --ab-mark started")
+        abtest.mark(state, folders[0], args.ab_mark, save_state)
+        return
+    if not folders:
+        print("No thumbnail A/B tests waiting.")
+        return
+    done = state[folders[0]].get("ab_test", {}).get("status") if args.folder else None
+    if done == abtest.STARTED and not args.force:
+        print("This A/B test is already marked as started. Use --force to open it again.")
+        return
+    from ytu import youtube as yt_api
+    yt = yt_api.get_service(CREDS_DIR, config.get("channel_id"))
+    abtest.run(yt_api, yt, folders, lambda: load_json(STATE_PATH, {}), save_state, args.thumbnail)
 
 
 def main():
@@ -249,7 +288,12 @@ def main():
     ap.add_argument("--publish-at", metavar="'YYYY-MM-DD[ HH:MM]'",
                     help="schedule publish (local time from config timezone); uploads as private until then")
     ap.add_argument("--title", type=int, default=0, metavar="N", help="use alternate title N (1-based)")
-    ap.add_argument("--thumbnail", type=int, default=1, metavar="N", help="use Nth thumbnail (default 1)")
+    ap.add_argument("--thumbnail", type=int, metavar="N",
+                    help="use Nth thumbnail as the main one (default 1); it also goes first in the A/B test")
+    ap.add_argument("--ab-test", action="store_true",
+                    help="open Studio and the thumbnails for an A/B test; no folder = all pending ones")
+    ap.add_argument("--ab-mark", choices=[abtest.STARTED, abtest.SKIPPED, abtest.PENDING],
+                    help="with --ab-test: only record this result, open nothing")
     ap.add_argument("--planned-chapters", action="store_true",
                     help="use the metadata's chapter times as-is instead of aligning them to the .srt")
     ap.add_argument("--playlist", metavar="NAME", help="add to this playlist instead of the config default")
@@ -269,6 +313,11 @@ def main():
         from ytu import youtube as yt_api
         yt_api.get_service(CREDS_DIR, config.get("channel_id"))
         return
+    if args.ab_mark and not args.ab_test:
+        ap.error("--ab-mark goes with --ab-test")
+    if args.ab_test:
+        ab_test_command(args, config)
+        return
     state = load_json(STATE_PATH, {})
     root = os.path.expanduser(config["videos_root"])
 
@@ -284,11 +333,12 @@ def main():
             sys.exit(f"--title {args.title}: only {len(meta.alt_titles)} alternate titles.")
         meta.title = meta.alt_titles[args.title - 1]
 
-    thumbnail = None
+    thumbnail, main_thumb = None, 1 if args.thumbnail is None else args.thumbnail
     if pkg.thumbnails:
-        if not 1 <= args.thumbnail <= len(pkg.thumbnails):
-            sys.exit(f"--thumbnail {args.thumbnail}: only {len(pkg.thumbnails)} thumbnails.")
-        thumbnail = pkg.thumbnails[args.thumbnail - 1]
+        if not 1 <= main_thumb <= len(pkg.thumbnails):
+            sys.exit(f"--thumbnail {main_thumb}: only {len(pkg.thumbnails)} thumbnails.")
+        thumbnail = pkg.thumbnails[main_thumb - 1]
+    ab_test = abtest.new_record(pkg.thumbnails, main_thumb)
 
     aligned, chapter_source, chapter_warnings = (None, None, []) if args.planned_chapters \
         else derive_chapters(meta, pkg)
@@ -327,6 +377,11 @@ def main():
     elif pkg.video_path and pk.is_norm_output(pkg.video_path):
         print("Audio:       already normalized")
     print(f"Thumbnail:   {rel(thumbnail)}")
+    if ab_test:
+        print(f"A/B test:    {', '.join(os.path.basename(t) for t in ab_test['thumbnails'])}")
+        unused = len(pkg.thumbnails) - len(ab_test["thumbnails"])
+        if unused:
+            print(f"             ({unused} more not used: YouTube tests 3 at most)")
     print(f"Captions:    {rel(pkg.captions_path) if use_captions else 'skipped'}")
     print(f"Title:       {meta.title}")
     print(f"Privacy:     {privacy}" + (f", publishes {sched.label(publish_local)} ({config.get('timezone')})" if publish_at else ""))
@@ -396,13 +451,15 @@ def main():
     print(f"Uploaded: https://youtu.be/{video_id}")
     record = {"video_id": video_id, "title": meta.title, "privacy": privacy, "publish_at": publish_at,
               "metadata": pkg.metadata_path, "uploaded_at": dt.datetime.now().isoformat(timespec="seconds")}
+    if ab_test:
+        record["ab_test"] = ab_test
     state[folder] = record
     save_state(state)  # save right away so a later failure can't cause a duplicate upload
 
     todo = []
     if thumbnail:
         try:
-            yt_api.set_thumbnail(yt, video_id, prepare_thumbnail(thumbnail))
+            set_thumbnail(yt_api, yt, video_id, thumbnail)
             print("Thumbnail set.")
         except Exception as e:
             todo.append(f"Set thumbnail manually ({e})")
@@ -428,9 +485,9 @@ def main():
     if meta.pinned_comment:
         todo.append("Post and pin the comment (API can't pin):\n      " + meta.pinned_comment)
     todo.append("Add end screen and cards (not available via API)")
-    if len(pkg.thumbnails) > 1:
-        todo.append("Optional: start a thumbnail Test & Compare with: "
-                    + ", ".join(os.path.basename(t) for t in pkg.thumbnails))
+    if ab_test:
+        todo.append("Start the thumbnail A/B test once the video is public (opens everything for you): "
+                    + abtest.command_for(folder))
     if privacy == "private" and not publish_at:
         todo.append("Video is private: set visibility / schedule in Studio when ready")
 
@@ -440,6 +497,12 @@ def main():
     print("\nManual steps left:")
     for t in todo:
         print(f"  - {t}")
+
+    if ab_test and privacy == "public":
+        try:
+            abtest.run(yt_api, yt, [folder], lambda: load_json(STATE_PATH, {}), save_state)
+        except Exception as e:  # the upload itself is done
+            print(f"Couldn't open the A/B test ({e}). Try later: {abtest.command_for(folder)}")
 
 
 if __name__ == "__main__":

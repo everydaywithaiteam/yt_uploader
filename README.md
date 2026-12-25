@@ -25,6 +25,8 @@ Other forms:
 ./upload 12 --publish-at "2026-11-03 09:00"  # schedule at a given time
 ./upload 12 --privacy unlisted
 ./upload 12 --title 2 --thumbnail 3          # alternate title #2, third thumbnail
+./upload 12 --ab-test                        # set up the thumbnail A/B test (video must be public)
+./upload --ab-test                           # same, for every upload still waiting for its test
 ./upload 12 --no-captions
 ./upload 12 --playlist "Other playlist"      # instead of the default "Road to 100"
 ./upload 12 --planned-chapters               # keep the metadata's chapter times as written
@@ -38,9 +40,9 @@ What it does: normalizes the export's audio to -14 LUFS with
 when a fresh `-normalized_audio` file already exists; stops before uploading if it writes a
 `⚠️ CHECK THIS` file), validates the metadata (title/description limits, chapter rules **against the
 real video length**, tag length, leftover author notes like `[confirm …]`), uploads the video
-resumably, sets the thumbnail (re-encodes to JPEG if > 2 MB), uploads the `.srt`, adds to the
+resumably, sets the thumbnail (the original file; a JPEG copy only if it is over 50 MB or refused), uploads the `.srt`, adds to the
 playlist, then prints the Studio link and the steps the API can't do (pin a
-comment, end screen/cards, thumbnail Test & Compare).
+comment, end screen/cards, thumbnail A/B test).
 
 Uploads are recorded in `state/uploads.json`, so the same folder won't be uploaded twice
 (override with `--force`). Default visibility is **private** (`config.json`).
@@ -48,6 +50,25 @@ Uploads are recorded in `state/uploads.json`, so the same folder won't be upload
 Playlist: every upload goes to **Road to 100** (`default_playlist` in `config.json`). Order of
 precedence: `--playlist NAME` > `playlist_overrides` (folder name → playlist) > `default_playlist`
 > the metadata's `Playlist` setting. The playlist must already exist on the channel.
+
+## Thumbnail A/B test
+
+YouTube's API can't start an A/B test and private videos can't have one, so the uploader does
+everything up to the last clicks:
+
+1. An upload with two or more thumbnails is saved as "A/B test pending" in `state/uploads.json`,
+   with up to three thumbnails. The main one (`--thumbnail N`, default 1) goes first, because
+   YouTube keeps the first if nothing wins.
+2. Once the video is public, `./upload 12 --ab-test` opens its Studio page and a folder with just
+   those files, numbered in order. `./upload --ab-test` does this for every pending video and says
+   why the others aren't ready.
+3. In Studio: **A/B Testing > Thumbnail only**, drag the files in, check 1 is first, **Done**.
+   Then answer `y` in the terminal (`skip` stops tracking it).
+
+An upload that is public straight away opens step 2 by itself. When there's no terminal to answer
+in (Claude runs it), record the result with `./upload 12 --ab-test --ab-mark started`. Videos
+uploaded before this feature aren't in the pending list, but work by number. Changing the title or
+thumbnail during a test stops it. Rules: <https://support.google.com/youtube/answer/16391400>.
 
 ## Claude skill
 
